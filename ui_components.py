@@ -176,7 +176,7 @@ def render_venue_card(parent_frame, place, selected_features, is_saved, on_toggl
         c_lbl.pack(side="left", padx=(0, 6))
 
     if not available_chips:
-         c_lbl = tk.Label(
+        c_lbl = tk.Label(
             chips_row,
             text="Accessibility verification in progress",
             font=FONT_CHIP,
@@ -185,7 +185,7 @@ def render_venue_card(parent_frame, place, selected_features, is_saved, on_toggl
             padx=8,
             pady=2,
         )
-        c_lbl.pack(side="left") 
+        c_lbl.pack(side="left")
 
     # -------------------------------------------------------------
     # 3. Right: Distance Pill, Match Pill & Action Buttons
