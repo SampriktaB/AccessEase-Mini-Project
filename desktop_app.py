@@ -13,6 +13,7 @@ Description:
 """
 
 import os
+import json
 import tkinter as tk
 from tkinter import ttk, messagebox
 from PIL import Image, ImageTk, ImageDraw, ImageChops
@@ -74,6 +75,7 @@ from ui_components import render_venue_card, show_audit_details_dialog
 # Paths
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ASSETS_DIR = os.path.join(BASE_DIR, "assets")
+USER_DATA_FILE = os.path.join(BASE_DIR, "user_data.json")
 
 # Category definitions for the "Browse by Category" cards (Hospitals, Metro Stations, Retail & Shopping, Parks & Gardens, Public Places, Colleges)
 CATEGORY_CARDS_DATA = [
@@ -220,6 +222,7 @@ class AccessEaseDesktopApp(tk.Tk):
         self.df_landmarks = load_landmarks_dataset()
         self.saved_places = set()
         self.history_places = []
+        self._load_user_data()
         self.feature_vars = {feat: tk.BooleanVar(value=False) for feat in ACCESSIBILITY_FEATURES.keys()}
         self.active_profile = "Wheelchair User"
         self.current_category = "All Categories"
@@ -250,6 +253,37 @@ class AccessEaseDesktopApp(tk.Tk):
         x = max(0, int((screen_w - width) / 2))
         y = max(0, int((screen_h - height) / 2))
         self.geometry(f"{width}x{height}+{x}+{y}")
+
+    def _load_user_data(self):
+        """Loads persistent user favorites and inspection history from disk."""
+        self.saved_places = set()
+        self.history_places = []
+        if not os.path.exists(USER_DATA_FILE):
+            return
+
+        try:
+            with open(USER_DATA_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, dict):
+                    saved = data.get("saved_places", [])
+                    hist = data.get("history_places", [])
+                    valid_ids = set(self.df_places["id"].astype(int)) if not self.df_places.empty else set()
+                    self.saved_places = {int(x) for x in saved if str(x).isdigit() and int(x) in valid_ids}
+                    self.history_places = [int(x) for x in hist if str(x).isdigit() and int(x) in valid_ids]
+        except Exception as err:
+            print(f"[AccessEase] Warning: Could not read {USER_DATA_FILE}: {err}")
+
+    def _save_user_data(self):
+        """Persists user favorites and inspection history to user_data.json."""
+        data = {
+            "saved_places": sorted(list(self.saved_places)),
+            "history_places": self.history_places[:30],
+        }
+        try:
+            with open(USER_DATA_FILE, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+        except Exception as err:
+            print(f"[AccessEase] Warning: Could not write {USER_DATA_FILE}: {err}")
 
     def _setup_ttk_styles(self):
         style = ttk.Style(self)
@@ -456,10 +490,11 @@ class AccessEaseDesktopApp(tk.Tk):
 
         # Nav Menu Container (Rounded capsule buttons shifted downwards with generous spacing)
         self.nav_buttons = {}
+        fav_label = f"🤍 Favorites ({len(self.saved_places)})" if self.saved_places else "🤍 Favorites"
         nav_items = [
             ("🏠 Home", "Home"),
             ("📍 Nearby Places", "Nearby Places"),
-            ("🤍 Favorites", "Favorites"),
+            (fav_label, "Favorites"),
             ("🕒 History", "History"),
             ("⚙ Settings", "Settings"),
         ]
@@ -889,18 +924,21 @@ class AccessEaseDesktopApp(tk.Tk):
 
             self.category_card_widgets[cat_key] = (card_canvas, rect_id, ic_id, lb_id, cat_theme)
 
-    def _on_category_card_clicked(self, category_key):
-        self.current_category = category_key
-
-        # Update visual highlight on cards matching category colors
+    def _update_category_card_highlights(self):
+        """Updates the visual border and glow of category cards to match self.current_category."""
+        if not hasattr(self, "category_card_widgets"):
+            return
         for ck, (canvas, rect_id, ic_id, lb_id, theme) in self.category_card_widgets.items():
-            active = (ck == category_key)
+            active = (ck == self.current_category)
             canvas.itemconfig(
                 rect_id,
                 outline=theme["color"] if active else theme["border"],
                 width=3 if active else 1,
             )
 
+    def _on_category_card_clicked(self, category_key):
+        self.current_category = category_key
+        self._update_category_card_highlights()
         self.refresh_venue_list()
 
         # -------------------------------------------------------------
@@ -987,18 +1025,16 @@ class AccessEaseDesktopApp(tk.Tk):
         self._apply_nav_layout(nav_key)
 
         if nav_key == "Home":
-            self.current_category = "All Categories"
-            self.search_var.set("")
-            self._on_category_card_clicked("All Categories")
+            self._update_category_card_highlights()
+            self.refresh_venue_list()
         elif nav_key == "Nearby Places":
-            self.current_category = "All Categories"
-            self.search_var.set("")
             # Automatically activate 1st anchor landmark (e.g. Karve Statue Chowk) and 5 km radius if none selected
             if not self.selected_landmark and not self.df_landmarks.empty:
                 self.combo_landmark.current(1)
                 self.combo_radius.current(2)  # Within 5 km
                 self._on_proximity_changed()
             else:
+                self._update_category_card_highlights()
                 self.refresh_venue_list()
         elif nav_key == "Favorites":
             self.refresh_venue_list()
@@ -1006,10 +1042,13 @@ class AccessEaseDesktopApp(tk.Tk):
             self._render_history_view()
 
     def _toggle_bookmark(self, place_id):
+        place_id = int(place_id)
         if place_id in self.saved_places:
             self.saved_places.remove(place_id)
         else:
             self.saved_places.add(place_id)
+
+        self._save_user_data()
 
         # Update Favorites Nav label
         btn_fav = self.nav_buttons.get("Favorites")
@@ -1025,10 +1064,13 @@ class AccessEaseDesktopApp(tk.Tk):
 
     def _open_details(self, place):
         p_id = int(place["id"])
-        if p_id not in self.history_places:
-            self.history_places.insert(0, p_id)
-            if len(self.history_places) > 15:
-                self.history_places.pop()
+        if p_id in self.history_places:
+            self.history_places.remove(p_id)
+        self.history_places.insert(0, p_id)
+        if len(self.history_places) > 30:
+            self.history_places.pop()
+
+        self._save_user_data()
 
         active_features = [name for name, var in self.feature_vars.items() if var.get()]
         show_audit_details_dialog(self, place, active_features)
@@ -1124,28 +1166,32 @@ class AccessEaseDesktopApp(tk.Tk):
             widget.destroy()
 
         active_features = [name for name, var in self.feature_vars.items() if var.get()]
-        search_query = self.search_var.get()
         only_saved = (self.current_nav == "Favorites")
 
-        landmark_lat = self.selected_landmark["latitude"] if self.selected_landmark else None
-        landmark_lon = self.selected_landmark["longitude"] if self.selected_landmark else None
+        cat_filter = "All Categories" if only_saved else self.current_category
+        s_query = "" if only_saved else self.search_var.get()
+        landmark_lat = (self.selected_landmark["latitude"] if self.selected_landmark else None) if not only_saved else None
+        landmark_lon = (self.selected_landmark["longitude"] if self.selected_landmark else None) if not only_saved else None
+        radius_km = self.selected_radius_km if not only_saved else None
 
         filtered_df = filter_places(
             df=self.df_places,
-            category=self.current_category,
-            search_query=search_query,
+            category=cat_filter,
+            search_query=s_query,
             selected_feature_labels=active_features,
             saved_ids=list(self.saved_places),
             only_saved=only_saved,
             landmark_lat=landmark_lat,
             landmark_lon=landmark_lon,
-            max_distance_km=self.selected_radius_km,
+            max_distance_km=radius_km,
             sort_by=self.sort_mode,
         )
 
         # Update subtext in heading row
         if hasattr(self, "lbl_places_sub"):
-            if self.selected_landmark:
+            if only_saved:
+                self.lbl_places_sub.config(text=f"({len(filtered_df)} saved venues)")
+            elif self.selected_landmark:
                 rad_info = f" • Within {int(self.selected_radius_km)} km" if self.selected_radius_km else ""
                 self.lbl_places_sub.config(
                     text=f"(Anchor: {self.selected_landmark['name']}{rad_info} • {len(filtered_df)} venues)"
@@ -1195,21 +1241,25 @@ class AccessEaseDesktopApp(tk.Tk):
             self.lbl_places_sub.config(text=f"({len(self.history_places)} recently inspected venues)")
 
         if not self.history_places:
+            empty_box = tk.Frame(self.cards_list_frame, bg=BACKGROUND_PAGE, pady=40)
+            empty_box.pack(fill="both", expand=True)
             tk.Label(
-                self.cards_list_frame,
-                text="🕒 No venues inspected yet in this session.\nClick '❯' on any venue card to review its audit history!",
+                empty_box,
+                text="🕒 No venues inspected yet.\nClick 'View Details' on any venue card to review its audit history!",
                 font=("Segoe UI", 11),
                 bg=BACKGROUND_PAGE,
                 fg=TEXT_MUTED,
-                pady=60,
+                justify="center",
             ).pack()
             self.main_content.update_idletasks()
             self.main_canvas.configure(scrollregion=self.main_canvas.bbox("all"))
             return
 
         hist_df = self.df_places[self.df_places["id"].isin(self.history_places)]
-        active_features = [name for name, var in self.feature_vars.items() if var.get()]
+        if hist_df.empty:
+            return
 
+        active_features = [name for name, var in self.feature_vars.items() if var.get()]
         landmark_lat = self.selected_landmark["latitude"] if self.selected_landmark else None
         landmark_lon = self.selected_landmark["longitude"] if self.selected_landmark else None
 
@@ -1219,6 +1269,12 @@ class AccessEaseDesktopApp(tk.Tk):
             landmark_lat=landmark_lat,
             landmark_lon=landmark_lon,
         )
+
+        # Preserve the reverse chronological order (most recently inspected first)
+        order_dict = {pid: i for i, pid in enumerate(self.history_places)}
+        hist_df = hist_df.copy()
+        hist_df["_sort_order"] = hist_df["id"].map(order_dict)
+        hist_df = hist_df.sort_values(by="_sort_order").drop(columns=["_sort_order"])
 
         for _, place in hist_df.iterrows():
             p_id = int(place["id"])
