@@ -58,7 +58,18 @@ FACILITY_SHORT_NAMES = {
 }
 
 
-def render_venue_card(parent_frame, place, selected_features, is_saved, on_toggle_bookmark, on_open_details):
+def render_venue_card(
+    parent_frame,
+    place,
+    selected_features,
+    is_saved,
+    on_toggle_bookmark,
+    on_open_details,
+    show_checkbox=False,
+    is_checked=False,
+    on_checkbox_toggle=None,
+    on_remove=None,
+):
     """
     Renders a sleek horizontal venue card matching the mockup design:
     [ Centered Icon Badge ]  [ Place Info + Facility Chips ]  [ Match Pill + Actions ]
@@ -95,6 +106,22 @@ def render_venue_card(parent_frame, place, selected_features, is_saved, on_toggl
         card_canvas.itemconfig(card_win, width=w - 24)
 
     card_canvas.bind("<Configure>", _on_card_configure)
+
+    # -------------------------------------------------------------
+    # Optional Multi-Select Checkbox (for bulk removal in Favorites/History)
+    # -------------------------------------------------------------
+    if show_checkbox:
+        chk_var = tk.BooleanVar(value=is_checked)
+        cb = tk.Checkbutton(
+            card,
+            variable=chk_var,
+            bg=SURFACE_CARD,
+            activebackground=SURFACE_CARD,
+            selectcolor="#EDE7FB",
+            cursor="hand2",
+            command=lambda: on_checkbox_toggle(place_id, chk_var.get()) if on_checkbox_toggle else None,
+        )
+        cb.pack(side="left", padx=(4, 10))
 
     # -------------------------------------------------------------
     # 1. Left: Dedicated Category Icon Badge (Pure icon, Rounded & 100% Centered!)
@@ -256,7 +283,24 @@ def render_venue_card(parent_frame, place, selected_features, is_saved, on_toggl
         width=3,
         cursor="hand2",
     )
-    btn_details.pack(side="left")
+    btn_details.pack(side="left", padx=(0, 6 if on_remove else 0))
+
+    # Optional individual remove button (e.g. for History or Favorites)
+    if on_remove:
+        btn_del = tk.Button(
+            right_frame,
+            text="✕",
+            command=lambda: on_remove(place_id),
+            font=("Segoe UI", 9, "bold"),
+            bg="#FEE2E2",
+            fg="#DC2626",
+            activebackground="#FECACA",
+            relief="flat",
+            bd=0,
+            width=3,
+            cursor="hand2",
+        )
+        btn_del.pack(side="left")
 
 
 def show_audit_details_dialog(parent_window, place, active_features):

@@ -223,6 +223,9 @@ class AccessEaseDesktopApp(tk.Tk):
         self.saved_places = set()
         self.history_places = []
         self._load_user_data()
+        self.is_select_mode = False
+        self.fav_selected_ids = set()
+        self.hist_selected_ids = set()
         self.feature_vars = {feat: tk.BooleanVar(value=False) for feat in ACCESSIBILITY_FEATURES.keys()}
         self.active_profile = "Wheelchair User"
         self.current_category = "All Categories"
@@ -952,8 +955,11 @@ class AccessEaseDesktopApp(tk.Tk):
         self.heading_row = tk.Frame(self.places_section, bg=BACKGROUND_PAGE)
         self.heading_row.pack(fill="x", pady=(0, 8))
 
+        heading_left = tk.Frame(self.heading_row, bg=BACKGROUND_PAGE)
+        heading_left.pack(side="left")
+
         self.lbl_places_heading = tk.Label(
-            self.heading_row,
+            heading_left,
             text="Nearby Accessible Places",
             font=FONT_SECTION_TITLE,
             bg=BACKGROUND_PAGE,
@@ -962,13 +968,17 @@ class AccessEaseDesktopApp(tk.Tk):
         self.lbl_places_heading.pack(side="left")
 
         self.lbl_places_sub = tk.Label(
-            self.heading_row,
+            heading_left,
             text="",
             font=("Segoe UI", 9, "italic"),
             bg=BACKGROUND_PAGE,
             fg=TEXT_MUTED,
         )
         self.lbl_places_sub.pack(side="left", padx=(10, 0))
+
+        # Action Buttons on Right (Clear All, Select Multiple)
+        self.heading_actions_frame = tk.Frame(self.heading_row, bg=BACKGROUND_PAGE)
+        self.heading_actions_frame.pack(side="right")
 
         # Venue Cards Container
         self.cards_list_frame = tk.Frame(self.places_section, bg=BACKGROUND_PAGE)
@@ -1010,6 +1020,9 @@ class AccessEaseDesktopApp(tk.Tk):
 
     def _on_nav_clicked(self, nav_key):
         self.current_nav = nav_key
+        self.is_select_mode = False
+        self.fav_selected_ids.clear()
+        self.hist_selected_ids.clear()
 
         # Update button highlights
         for k, btn in self.nav_buttons.items():
@@ -1074,6 +1087,299 @@ class AccessEaseDesktopApp(tk.Tk):
 
         active_features = [name for name, var in self.feature_vars.items() if var.get()]
         show_audit_details_dialog(self, place, active_features)
+
+    def _remove_favorite_item(self, place_id):
+        place_id = int(place_id)
+        if place_id in self.saved_places:
+            self.saved_places.remove(place_id)
+        self.fav_selected_ids.discard(place_id)
+        self._save_user_data()
+        btn_fav = self.nav_buttons.get("Favorites")
+        if btn_fav:
+            count = len(self.saved_places)
+            label = f"  🤍 Favorites ({count})" if count > 0 else "  🤍 Favorites"
+            btn_fav.config(text=label)
+        self.refresh_venue_list()
+
+    def _remove_history_item(self, place_id):
+        place_id = int(place_id)
+        if place_id in self.history_places:
+            self.history_places.remove(place_id)
+        self.hist_selected_ids.discard(place_id)
+        self._save_user_data()
+        self._render_history_view()
+
+    def _clear_all_favorites(self):
+        if not self.saved_places:
+            return
+        if messagebox.askyesno("Clear All Favorites", "Are you sure you want to remove all saved favorite venues?"):
+            self.saved_places.clear()
+            self.fav_selected_ids.clear()
+            self.is_select_mode = False
+            self._save_user_data()
+            btn_fav = self.nav_buttons.get("Favorites")
+            if btn_fav:
+                btn_fav.config(text="  🤍 Favorites")
+            self.refresh_venue_list()
+
+    def _clear_all_history(self):
+        if not self.history_places:
+            return
+        if messagebox.askyesno("Clear History", "Are you sure you want to clear your venue inspection history?"):
+            self.history_places.clear()
+            self.hist_selected_ids.clear()
+            self.is_select_mode = False
+            self._save_user_data()
+            self._render_history_view()
+
+    def _enter_select_mode(self):
+        self.is_select_mode = True
+        self.fav_selected_ids.clear()
+        self.hist_selected_ids.clear()
+        if self.current_nav == "Favorites":
+            self.refresh_venue_list()
+        elif self.current_nav == "History":
+            self._render_history_view()
+
+    def _cancel_select_mode(self):
+        self.is_select_mode = False
+        self.fav_selected_ids.clear()
+        self.hist_selected_ids.clear()
+        if self.current_nav == "Favorites":
+            self.refresh_venue_list()
+        elif self.current_nav == "History":
+            self._render_history_view()
+
+    def _on_fav_check_toggled(self, place_id, is_checked):
+        place_id = int(place_id)
+        if is_checked:
+            self.fav_selected_ids.add(place_id)
+        else:
+            self.fav_selected_ids.discard(place_id)
+        self._update_heading_actions()
+
+    def _on_hist_check_toggled(self, place_id, is_checked):
+        place_id = int(place_id)
+        if is_checked:
+            self.hist_selected_ids.add(place_id)
+        else:
+            self.hist_selected_ids.discard(place_id)
+        self._update_heading_actions()
+
+    def _toggle_select_all_favorites(self):
+        if len(self.fav_selected_ids) < len(self.saved_places):
+            self.fav_selected_ids = set(self.saved_places)
+        else:
+            self.fav_selected_ids.clear()
+        self.refresh_venue_list()
+
+    def _toggle_select_all_history(self):
+        if len(self.hist_selected_ids) < len(self.history_places):
+            self.hist_selected_ids = set(self.history_places)
+        else:
+            self.hist_selected_ids.clear()
+        self._render_history_view()
+
+    def _delete_selected_favorites(self):
+        if not self.fav_selected_ids:
+            messagebox.showinfo("Remove Favorites", "Please check at least one venue to remove.")
+            return
+        count = len(self.fav_selected_ids)
+        if messagebox.askyesno("Remove Favorites", f"Remove {count} selected venue{'s' if count > 1 else ''} from Favorites?"):
+            for pid in list(self.fav_selected_ids):
+                self.saved_places.discard(pid)
+            self.fav_selected_ids.clear()
+            self.is_select_mode = False
+            self._save_user_data()
+            btn_fav = self.nav_buttons.get("Favorites")
+            if btn_fav:
+                cnt = len(self.saved_places)
+                label = f"  🤍 Favorites ({cnt})" if cnt > 0 else "  🤍 Favorites"
+                btn_fav.config(text=label)
+            self.refresh_venue_list()
+
+    def _delete_selected_history(self):
+        if not self.hist_selected_ids:
+            messagebox.showinfo("Clear History", "Please check at least one venue to remove.")
+            return
+        count = len(self.hist_selected_ids)
+        if messagebox.askyesno("Clear History", f"Remove {count} selected venue{'s' if count > 1 else ''} from History?"):
+            self.history_places = [pid for pid in self.history_places if pid not in self.hist_selected_ids]
+            self.hist_selected_ids.clear()
+            self.is_select_mode = False
+            self._save_user_data()
+            self._render_history_view()
+
+    def _update_heading_actions(self):
+        """Builds action buttons in heading_actions_frame for Favorites or History."""
+        if not hasattr(self, "heading_actions_frame"):
+            return
+        for w in self.heading_actions_frame.winfo_children():
+            w.destroy()
+
+        if self.current_nav == "Favorites":
+            if not self.saved_places:
+                self.is_select_mode = False
+                return
+
+            if self.is_select_mode:
+                sel_count = len(self.fav_selected_ids)
+                btn_del = tk.Button(
+                    self.heading_actions_frame,
+                    text=f"🗑 Delete Selected ({sel_count})" if sel_count > 0 else "🗑 Delete Selected",
+                    font=("Segoe UI", 9, "bold"),
+                    bg="#FEE2E2",
+                    fg="#B91C1C",
+                    activebackground="#FECACA",
+                    relief="flat",
+                    cursor="hand2",
+                    padx=10,
+                    pady=3,
+                    command=self._delete_selected_favorites,
+                )
+                btn_del.pack(side="right", padx=(6, 0))
+
+                btn_select_all = tk.Button(
+                    self.heading_actions_frame,
+                    text="Select All" if len(self.fav_selected_ids) < len(self.saved_places) else "Deselect All",
+                    font=("Segoe UI", 9),
+                    bg="#FFFFFF",
+                    fg=PRIMARY_COLOR,
+                    activebackground="#EDE7FB",
+                    relief="flat",
+                    cursor="hand2",
+                    padx=8,
+                    pady=3,
+                    command=self._toggle_select_all_favorites,
+                )
+                btn_select_all.pack(side="right", padx=(6, 0))
+
+                btn_cancel = tk.Button(
+                    self.heading_actions_frame,
+                    text="Cancel",
+                    font=("Segoe UI", 9),
+                    bg="#FFFFFF",
+                    fg=TEXT_MUTED,
+                    activebackground="#EDE7FB",
+                    relief="flat",
+                    cursor="hand2",
+                    padx=8,
+                    pady=3,
+                    command=self._cancel_select_mode,
+                )
+                btn_cancel.pack(side="right")
+            else:
+                btn_clear_all = tk.Button(
+                    self.heading_actions_frame,
+                    text="🗑 Clear All",
+                    font=("Segoe UI", 9, "bold"),
+                    bg="#FEE2E2",
+                    fg="#B91C1C",
+                    activebackground="#FECACA",
+                    relief="flat",
+                    cursor="hand2",
+                    padx=10,
+                    pady=3,
+                    command=self._clear_all_favorites,
+                )
+                btn_clear_all.pack(side="right", padx=(6, 0))
+
+                btn_select = tk.Button(
+                    self.heading_actions_frame,
+                    text="☑ Select Multiple",
+                    font=("Segoe UI", 9, "bold"),
+                    bg="#FFFFFF",
+                    fg=PRIMARY_COLOR,
+                    activebackground="#EDE7FB",
+                    relief="flat",
+                    cursor="hand2",
+                    padx=10,
+                    pady=3,
+                    command=self._enter_select_mode,
+                )
+                btn_select.pack(side="right")
+
+        elif self.current_nav == "History":
+            if not self.history_places:
+                self.is_select_mode = False
+                return
+
+            if self.is_select_mode:
+                sel_count = len(self.hist_selected_ids)
+                btn_del = tk.Button(
+                    self.heading_actions_frame,
+                    text=f"🗑 Delete Selected ({sel_count})" if sel_count > 0 else "🗑 Delete Selected",
+                    font=("Segoe UI", 9, "bold"),
+                    bg="#FEE2E2",
+                    fg="#B91C1C",
+                    activebackground="#FECACA",
+                    relief="flat",
+                    cursor="hand2",
+                    padx=10,
+                    pady=3,
+                    command=self._delete_selected_history,
+                )
+                btn_del.pack(side="right", padx=(6, 0))
+
+                btn_select_all = tk.Button(
+                    self.heading_actions_frame,
+                    text="Select All" if len(self.hist_selected_ids) < len(self.history_places) else "Deselect All",
+                    font=("Segoe UI", 9),
+                    bg="#FFFFFF",
+                    fg=PRIMARY_COLOR,
+                    activebackground="#EDE7FB",
+                    relief="flat",
+                    cursor="hand2",
+                    padx=8,
+                    pady=3,
+                    command=self._toggle_select_all_history,
+                )
+                btn_select_all.pack(side="right", padx=(6, 0))
+
+                btn_cancel = tk.Button(
+                    self.heading_actions_frame,
+                    text="Cancel",
+                    font=("Segoe UI", 9),
+                    bg="#FFFFFF",
+                    fg=TEXT_MUTED,
+                    activebackground="#EDE7FB",
+                    relief="flat",
+                    cursor="hand2",
+                    padx=8,
+                    pady=3,
+                    command=self._cancel_select_mode,
+                )
+                btn_cancel.pack(side="right")
+            else:
+                btn_clear_all = tk.Button(
+                    self.heading_actions_frame,
+                    text="🗑 Clear All",
+                    font=("Segoe UI", 9, "bold"),
+                    bg="#FEE2E2",
+                    fg="#B91C1C",
+                    activebackground="#FECACA",
+                    relief="flat",
+                    cursor="hand2",
+                    padx=10,
+                    pady=3,
+                    command=self._clear_all_history,
+                )
+                btn_clear_all.pack(side="right", padx=(6, 0))
+
+                btn_select = tk.Button(
+                    self.heading_actions_frame,
+                    text="☑ Select Multiple",
+                    font=("Segoe UI", 9, "bold"),
+                    bg="#FFFFFF",
+                    fg=PRIMARY_COLOR,
+                    activebackground="#EDE7FB",
+                    relief="flat",
+                    cursor="hand2",
+                    padx=10,
+                    pady=3,
+                    command=self._enter_select_mode,
+                )
+                btn_select.pack(side="right")
 
         # -------------------------------------------------------------
     # Filter & Persona Modal
@@ -1199,6 +1505,8 @@ class AccessEaseDesktopApp(tk.Tk):
             else:
                 self.lbl_places_sub.config(text=f"({len(filtered_df)} venues)")
 
+        self._update_heading_actions()
+
         if filtered_df.empty:
             empty_box = tk.Frame(self.cards_list_frame, bg=BACKGROUND_PAGE, pady=40)
             empty_box.pack(fill="both", expand=True)
@@ -1228,6 +1536,10 @@ class AccessEaseDesktopApp(tk.Tk):
                 is_saved=(p_id in self.saved_places),
                 on_toggle_bookmark=self._toggle_bookmark,
                 on_open_details=self._open_details,
+                show_checkbox=(only_saved and self.is_select_mode),
+                is_checked=(p_id in self.fav_selected_ids),
+                on_checkbox_toggle=self._on_fav_check_toggled if (only_saved and self.is_select_mode) else None,
+                on_remove=self._remove_favorite_item if only_saved else None,
             )
 
         self.main_content.update_idletasks()
@@ -1239,6 +1551,8 @@ class AccessEaseDesktopApp(tk.Tk):
 
         if hasattr(self, "lbl_places_sub"):
             self.lbl_places_sub.config(text=f"({len(self.history_places)} recently inspected venues)")
+
+        self._update_heading_actions()
 
         if not self.history_places:
             empty_box = tk.Frame(self.cards_list_frame, bg=BACKGROUND_PAGE, pady=40)
@@ -1285,6 +1599,10 @@ class AccessEaseDesktopApp(tk.Tk):
                 is_saved=(p_id in self.saved_places),
                 on_toggle_bookmark=self._toggle_bookmark,
                 on_open_details=self._open_details,
+                show_checkbox=self.is_select_mode,
+                is_checked=(p_id in self.hist_selected_ids),
+                on_checkbox_toggle=self._on_hist_check_toggled if self.is_select_mode else None,
+                on_remove=self._remove_history_item,
             )
 
         self.main_content.update_idletasks()
